@@ -89,3 +89,27 @@ python -m pytest tests/test_selective_evaluation.py -q
 These tests use explicitly synthetic cases to verify selection isolation, group
 leakage rejection, unknown-label handling and probability-metric opt-in. They do
 not establish predictive quality or represent real users.
+
+## Run the confidence middleware itself
+
+The default `--mode score-only` applies plain numeric thresholds. To measure the
+synchronous core guard with supplied scores and policy context instead, install
+this package and run:
+
+```sh
+python -m pip install -e .
+python benchmarks/evaluate_dataset.py outcomes.json --error-budget 0.05 --mode middleware
+```
+
+In middleware mode, a named score may be `null` when evidence is unavailable.
+Those rows remain in coverage denominators and are blocked by the actual guard.
+Probability metrics, if enabled, exclude null scores. Supply per-row
+`"policy_context": {"sensitive_workflow": true}` flags, and optionally top-level
+`"runtime_policy": {"critical_threshold": 0.3, "context_overrides": {"sensitive_workflow": 0.9}}`.
+Context overrides are evaluated in supplied order, matching the policy's first
+matching flag. The validation sweep enforces the configured critical floor;
+the independent tool-risk and accept/abstain baselines are unchanged.
+
+This mode uses the real `call_guarded` path against a synthetic no-op, so it
+measures invocation permission, not downstream effects, provider behavior,
+notification success, or resource authorization. It does not calibrate scores.

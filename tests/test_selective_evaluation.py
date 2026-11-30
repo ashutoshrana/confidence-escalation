@@ -73,3 +73,59 @@ def test_repeated_conversation_is_not_independent_evidence():
         row["group"] = row["split"] + "-single-conversation"
     with pytest.raises(ValueError, match="one outcome per independent group"):
         evaluation.evaluate(data, .05)
+
+
+def test_middleware_mode_matches_actual_guard_and_preserves_eligible_count():
+    data = dataset()
+    data["runtime_policy"] = {
+        "critical_threshold": 0.3,
+        "context_overrides": {"strict": 0.95, "relaxed": 0.1},
+    }
+    test = [row for row in data["rows"] if row["split"] == "test"]
+    # Use a high quality score for the ordinary rows, then vary evidence and context.
+    test[0]["scores"]["composite"] = None
+    test[1]["scores"]["composite"] = 0.3
+    test[1]["policy_context"] = {"relaxed": True}  # Still blocked at the critical boundary.
+    test[2]["policy_context"] = {"strict": True, "relaxed": True}  # First matching override wins.
+    for row in test[:3]:
+        row["correct"] = False
+    test[3]["scores"]["composite"] = 0.5
+    test[3]["policy_context"] = {"relaxed": True}  # Allows a safe row below the base threshold.
+
+    result = evaluation.evaluate(data, 0.1, mode="middleware")
+    composite = result["methods"]["composite"]
+    assert result["mode"] == "middleware"
+    assert composite["selected_threshold"] == 0.9
+    assert min(entry["threshold"] for entry in composite["validation_curve"]) == 0.3
+    assert composite["missing_evidence"] == {"validation": 0, "test": 1}
+    assert composite["heldout"]["eligible"] == 40
+    assert composite["heldout"]["accepted"] == 37
+    assert composite["heldout"]["accepted_errors"] == 0
+    assert result["baselines"]["always_proceed"]["accepted_errors"] == 3
+
+    test[3]["correct"] = None
+    unknown = evaluation.evaluate(data, 0.1, mode="middleware")["methods"]["composite"]
+    assert unknown["heldout"]["accepted_unknown"] == 1
+    assert not unknown["heldout_budget_supported"]
+
+
+def test_missing_evidence_at_zero_and_probability_reporting():
+    data = dataset()
+    data["probability_target"] = True
+    data["rows"][-1]["scores"]["composite"] = None
+    with pytest.raises(ValueError, match="numbers"):
+        evaluation.evaluate(data, 0.1)
+    assert not evaluation.middleware_accepts("composite", 0, None, {})(data["rows"][-1])
+    method = evaluation.evaluate(data, 0.1, mode="middleware")["methods"]["composite"]
+    assert sum(entry["count"] for entry in method["reliability_bins"]) == 39
+
+
+@pytest.mark.parametrize("policy", [
+    {"critical_threshold": True}, {"context_overrides": {"mode": float("nan")}},
+    {"context_overrides": []}, {"additional": False},
+])
+def test_invalid_runtime_policy_rejected(policy):
+    data = dataset()
+    data["runtime_policy"] = policy
+    with pytest.raises(ValueError):
+        evaluation.evaluate(data, 0.1, mode="middleware")

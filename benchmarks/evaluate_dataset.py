@@ -1,6 +1,7 @@
 """Evaluate labeled outcomes without fitting or claiming calibrated confidence.
 
-Stdlib only. Select thresholds using validation groups, then report test groups.
+Select thresholds using validation groups, then report test groups.
+Score-only mode is stdlib-only; middleware mode uses the installed core package.
 Unknown test outcomes remain unknown and cannot establish the error budget.
 """
 import argparse
@@ -18,7 +19,45 @@ def probability(value):
     return value
 
 
-def validate(dataset):
+def runtime_options(dataset):
+    options = dataset.get("runtime_policy", {})
+    if not isinstance(options, dict) or set(options) - {"critical_threshold", "context_overrides"}:
+        raise ValueError("runtime_policy accepts critical_threshold and context_overrides only")
+    overrides = options.get("context_overrides", {})
+    if not isinstance(overrides, dict) or any(not isinstance(k, str) or not k.strip() for k in overrides):
+        raise ValueError("context_overrides must map nonempty names to thresholds")
+    for value in overrides.values():
+        probability(value)
+    critical = options.get("critical_threshold")
+    if critical is not None:
+        probability(critical)
+    return critical, overrides
+
+
+def middleware_accepts(name, threshold, critical, overrides):
+    from confidence_escalation.middleware import ConfidenceEscalationMiddleware
+    from confidence_escalation.policy import ThresholdPolicy
+    from confidence_escalation.scorer import ConfidenceScore, ScoringMethod
+
+    gate = ConfidenceEscalationMiddleware(policy=ThresholdPolicy(
+        threshold=threshold, critical_threshold=critical, context_overrides=overrides
+    ))
+
+    def accepts(row):
+        value = row["scores"][name]
+        score = ConfidenceScore(
+            value=value if value is not None else 0.0,
+            method=ScoringMethod.COMPOSITE,
+            metadata={"has_evidence": value is not None},
+        )
+        try:
+            return gate.call_guarded(lambda: True, score, context=row.get("policy_context"))
+        except PermissionError:
+            return False
+    return accepts
+
+
+def validate(dataset, mode="score-only"):
     if dataset.get("schema_version") != 1 or not isinstance(dataset.get("rows"), list):
         raise ValueError("schema_version 1 and rows list required")
     if not isinstance(dataset.get("probability_target"), bool):
@@ -55,8 +94,16 @@ def validate(dataset):
             methods = set(scores)
         if set(scores) != methods:
             raise ValueError("all rows must carry the same score methods")
+        if mode == "middleware":
+            context = row.get("policy_context", {})
+            if not isinstance(context, dict) or any(
+                not isinstance(k, str) or not k.strip() or type(v) is not bool
+                for k, v in context.items()
+            ):
+                raise ValueError("policy_context must map nonempty names to boolean flags")
         for value in scores.values():
-            probability(value)
+            if value is not None or mode != "middleware":
+                probability(value)
         probability(row.get("tool_risk"))
     if splits != {"validation", "test"}:
         raise ValueError("nonempty validation and test splits required")
@@ -93,16 +140,25 @@ def metrics(rows, accepts):
     }
 
 
-def evaluate(dataset, error_budget):
-    methods = validate(dataset)
+def evaluate(dataset, error_budget, *, mode="score-only"):
+    if mode not in ("score-only", "middleware"):
+        raise ValueError("mode must be score-only or middleware")
+    methods = validate(dataset, mode)
+    critical, overrides = runtime_options(dataset) if mode == "middleware" else (None, {})
     probability(error_budget)
     validation = [r for r in dataset["rows"] if r["split"] == "validation"]
     test = [r for r in dataset["rows"] if r["split"] == "test"]
-    result = {"schema_version": 1, "error_budget": error_budget,
+    result = {"schema_version": 1, "error_budget": error_budget, "mode": mode,
               "selection": "validation only; nonzero coverage and Wilson upper bound within budget",
               "validation_count": len(validation), "test_count": len(test),
               "baselines": {"always_proceed": metrics(test, lambda r: True),
                             "always_abstain": metrics(test, lambda r: False)}, "methods": {}}
+    if mode == "middleware":
+        result["runtime_policy"] = {
+            "critical_threshold": critical,
+            # Preserve order: the first matching context flag wins.
+            "context_overrides": list(overrides.items()),
+        }
     # Risk is an independent rule baseline, never interpreted as correctness probability.
     for name in methods + ["risk_rule"]:
         if name == "risk_rule":
@@ -110,9 +166,16 @@ def evaluate(dataset, error_budget):
             accepts = lambda threshold: lambda r: value(r) <= threshold
         else:
             value = lambda r: r["scores"][name]
-            accepts = lambda threshold: lambda r: value(r) >= threshold
+            if mode == "middleware":
+                accepts = lambda threshold: middleware_accepts(name, threshold, critical, overrides)
+            else:
+                accepts = lambda threshold: lambda r: value(r) >= threshold
         curve = []
-        for threshold in sorted({0.0, 1.0} | {value(r) for r in validation}):
+        thresholds = {0.0, 1.0} | {value(r) for r in validation if value(r) is not None}
+        if mode == "middleware" and name != "risk_rule" and critical is not None:
+            thresholds.add(critical)
+            thresholds = {threshold for threshold in thresholds if threshold >= critical}
+        for threshold in sorted(thresholds):
             curve.append({"threshold": threshold, **metrics(validation, accepts(threshold))})
         candidates = [r for r in curve if r["accepted"] and r["accepted_error_interval_labeled_95"][1] <= error_budget]
         # Prefer the more conservative boundary when validation coverage ties.
@@ -127,8 +190,13 @@ def evaluate(dataset, error_budget):
             entry["slices"] = {slice_name: metrics([r for r in test if r.get("slice", "unspecified") == slice_name],
                                                     accepts(chosen["threshold"]))
                                for slice_name in sorted({r.get("slice", "unspecified") for r in test})}
+        if mode == "middleware" and name != "risk_rule":
+            entry["missing_evidence"] = {
+                "validation": sum(value(r) is None for r in validation),
+                "test": sum(value(r) is None for r in test),
+            }
         if dataset["probability_target"] and name != "risk_rule":
-            labeled = [r for r in test if r["correct"] is not None]
+            labeled = [r for r in test if r["correct"] is not None and value(r) is not None]
             entry["brier_score_labeled"] = (sum((value(r) - int(r["correct"])) ** 2 for r in labeled) / len(labeled)
                                               if labeled else None)
             entry["reliability_bins"] = []
@@ -142,6 +210,11 @@ def evaluate(dataset, error_budget):
     result["limitations"] = ["No calibrator fitted; scores and labels are supplied by the evaluator.",
                               "Intervals do not prove rare-event safety or account for residual dependence.",
                               "Unknown outcomes are not successes; repeated test-set tuning invalidates holdout use."]
+    if mode == "middleware":
+        result["limitations"].append(
+            "Middleware mode runs the synchronous core gate with a synthetic no-op; "
+            "it does not exercise provider adapters, handlers, or resource authorization."
+        )
     return result
 
 
@@ -149,8 +222,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--error-budget", type=float, required=True)
+    parser.add_argument("--mode", choices=("score-only", "middleware"), default="score-only")
     args = parser.parse_args()
     raw = args.dataset.read_bytes()
-    report = evaluate(json.loads(raw), args.error_budget)
+    report = evaluate(json.loads(raw), args.error_budget, mode=args.mode)
     report["dataset_sha256"] = hashlib.sha256(raw).hexdigest()
     print(json.dumps(report, indent=2, allow_nan=False))
