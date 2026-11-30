@@ -11,10 +11,10 @@ Accepts async iterators of text tokens. Score structured framework events explic
 from __future__ import annotations
 
 import asyncio
-import datetime
 import inspect
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
+from confidence_escalation._time import _utc_timestamp
 from confidence_escalation.handlers import EscalationHandler
 from confidence_escalation.middleware import EscalationEvent
 from confidence_escalation.policy import EscalationPolicy, PolicyResult
@@ -120,7 +120,7 @@ class AsyncConfidenceEscalationMiddleware:
         handler_results: List[Dict[str, Any]], context: Optional[Dict[str, Any]],
     ) -> EscalationEvent:
         event = EscalationEvent(
-            timestamp=datetime.datetime.utcnow().isoformat(),
+            timestamp=_utc_timestamp(),
             triggered=policy_result.triggered,
             action=policy_result.action,
             confidence_score=confidence.value,

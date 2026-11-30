@@ -38,6 +38,7 @@ import inspect
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from confidence_escalation._time import _utc_timestamp
 from confidence_escalation.handlers import EscalationHandler, HumanInLoopHandler, ComplianceLoggingHandler
 from confidence_escalation.middleware import ConfidenceEscalationMiddleware
 from confidence_escalation.policy import EscalationAction, EscalationPolicy, ThresholdPolicy
@@ -282,9 +283,8 @@ class PydanticAIEscalationAdapter:
 
     def _record_event(self, result: Any, confidence: Any, context: Optional[Dict[str, Any]] = None) -> None:
         from confidence_escalation.middleware import EscalationEvent
-        import datetime
         event = EscalationEvent(
-            timestamp=datetime.datetime.utcnow().isoformat(),
+            timestamp=_utc_timestamp(),
             triggered=result.triggered,
             action=result.action,
             confidence_score=confidence.value,

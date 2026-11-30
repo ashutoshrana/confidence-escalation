@@ -8,11 +8,11 @@ without requiring framework-specific integration.
 
 from __future__ import annotations
 
-import datetime
 import inspect
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from confidence_escalation._time import _utc_timestamp
 from confidence_escalation.handlers import EscalationHandler
 from confidence_escalation.policy import EscalationAction, EscalationPolicy, PolicyResult
 from confidence_escalation.scorer import ConfidenceScore, MultiSignalConfidenceScorer
@@ -177,7 +177,7 @@ class ConfidenceEscalationMiddleware:
         handler_results = self.dispatch(policy_result, context) if policy_result.triggered else []
 
         event = EscalationEvent(
-            timestamp=datetime.datetime.utcnow().isoformat(),
+            timestamp=_utc_timestamp(),
             triggered=policy_result.triggered,
             action=policy_result.action,
             confidence_score=confidence.value,

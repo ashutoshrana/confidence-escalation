@@ -9,12 +9,12 @@ Install the optional dependency with ``confidence-escalation[openai-agents]``.
 
 from __future__ import annotations
 
-import datetime
 import json
 import logging
 import inspect
 from typing import Any, Callable, Dict, List, Optional
 
+from confidence_escalation._time import _utc_timestamp
 from confidence_escalation.handlers import EscalationHandler, HumanInLoopHandler, ComplianceLoggingHandler
 from confidence_escalation.middleware import ConfidenceEscalationMiddleware
 from confidence_escalation.policy import EscalationAction, EscalationPolicy, ThresholdPolicy
@@ -214,9 +214,8 @@ class OpenAIAgentsEscalationAdapter:
     def _record_event(self, result: Any, confidence: Any, context: Optional[Dict[str, Any]]) -> None:
         """Record a local escalation event."""
         from confidence_escalation.middleware import EscalationEvent
-        import datetime
         event = EscalationEvent(
-            timestamp=datetime.datetime.utcnow().isoformat(),
+            timestamp=_utc_timestamp(),
             triggered=result.triggered,
             action=result.action,
             confidence_score=confidence.value,
