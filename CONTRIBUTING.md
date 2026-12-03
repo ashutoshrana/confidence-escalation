@@ -19,9 +19,8 @@ EU AI Act Article 14 (Human Oversight).
 
 ## 1. Development setup
 
-Use Python 3.10 or newer for the `[dev]` extra and pytest suite. The base library
-still supports Python 3.9; its CI lane installs the base wheel without development
-dependencies and checks core behavior plus package compilation.
+Use Python 3.11 or newer. The package, the `[dev]` extra, and the test suite
+all require 3.11. Python 3.9 and 3.10 are outside the supported range.
 
 ```bash
 git clone https://github.com/ashutoshrana/confidence-escalation.git
@@ -35,7 +34,7 @@ pip install -e ".[dev]"
 pytest tests/ -v
 ```
 
-Use a Python 3.10+ virtual environment and install for that interpreter (for example, `python -m pip install -e '.[dev]'`). A universal project lock may reject the full package Python range because optional SDKs require newer Python than the dependency-free core. Use the documented Python floor when installing each optional SDK.
+Use a Python 3.11+ virtual environment and install for that interpreter (for example, `python -m pip install -e '.[dev]'`). Optional SDK extras document their own floors in the README. CrewAI's extra does not install on Python 3.14.
 
 
 The `[dev]` extra installs patched `pytest>=9.0.3`, `pytest-asyncio`, and `pytest-cov`.

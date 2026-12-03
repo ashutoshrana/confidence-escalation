@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+- Require Python 3.11 or newer. Python 3.9 and 3.10 are no longer supported; both are past end of life (3.10's final release was 3.10.22 on 1 October 2026).
+- Widen the `openai-agents` extra to `>=0.22.3,<0.27`, including 0.26.2. This matches the range in Dependabot pull request #42. SDK 0.26 stops function tools that are still queued after an agent-level input-guardrail tripwire. Tool input guardrails remain the adapter's execution boundary. The 0.26 breaking changes (Docker storage mounts, custom Realtime tracing, and local images for the Codex tool) are outside this adapter.
+- Add a LangChain 1.x `AgentMiddleware` (`as_agent_middleware`) that returns a denial `ToolMessage` from `wrap_tool_call` / `awrap_tool_call` without calling the tool. The existing callback remains post-response observation. The middleware extra is separate so `langchain-core` 1.3.3 still installs.
+- Rework the Google ADK adapter for ADK 2.x. Workflow execution uses `_run_impl` and does not call an overridden `_run_async_impl`. Gate tools with `before_tool_callback` or `as_plugin()`. Restore a `google-adk` extra: google-adk 2.15.1 allows `opentelemetry-api>=1.39,<=1.45.2`, which includes 1.45.1.
+- Deprecate `AutoGenEscalationAdapter`. microsoft/autogen is archived. Add `MAFEscalationAdapter`, which raises `MiddlewareTermination` before `call_next` on the Microsoft Agent Framework function-middleware path (`agent-framework-core>=1.23,<2`).
+- Restore the `crewai` extra for crewai 1.15.48 without ChromaDB, on Python `<3.14`. `before_tool_call` returns False to block a tool. `step_callback` remains post-step observation. A clean `pip-audit` of that install reported no known vulnerabilities. The extra is not part of `all`, because crewai 1.15.48 requires `openai<3` and `openai-agents` requires `openai>=3`.
+- Re-qualify Pydantic AI 2.x, including 2.78.0. The pre-tool capability still blocks a function tool when `end_strategy` is `graceful`, `early`, or `exhaustive`.
+- Cite the December 2025 OWASP Agentic Top 10 titles. ASI09 is Human-Agent Trust Exploitation and ASI08 is Cascading Failures. The Article 14 example records the Omnibus dates: Annex III from 2 December 2027 and Annex I from 2 August 2028.
+- Move CI to `actions/checkout` v7.0.1, `actions/setup-python` v7.1.0, and `codecov/codecov-action` v7.1.1. Add native SDK jobs for OpenAI Agents 0.26.2, LangChain middleware, Google ADK 2.15.1, Agent Framework 1.23.0 and 1.26.0, and CrewAI 1.15.48.
+
 ## [0.6.0] — Unreleased
 
 - Qualify LangChain Core 1.3.3+, Pydantic AI 2.61+ and OpenAI Agents 0.22.3+ installers with patched OpenTelemetry; remove SDK-omitting Python markers. Quarantine CrewAI, legacy AutoGen and Google ADK install extras and exclude them from `all`; compatibility helpers remain.
@@ -73,4 +85,4 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## Remaining roadmap
 
 ### Planned
-- EU AI Act Article 14 compliance example (end-to-end)
+- Smolagents adapter

@@ -5,12 +5,12 @@ Find published releases on [PyPI](https://pypi.org/project/confidence-escalation
 **Framework-agnostic confidence-gated escalation middleware for LLM agents.**
 
 [![PyPI version](https://badge.fury.io/py/confidence-escalation.svg)](https://badge.fury.io/py/confidence-escalation)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Coverage](https://codecov.io/gh/ashutoshrana/confidence-escalation/branch/main/graph/badge.svg)](https://codecov.io/gh/ashutoshrana/confidence-escalation)
 [![CI](https://github.com/ashutoshrana/confidence-escalation/actions/workflows/ci.yml/badge.svg)](https://github.com/ashutoshrana/confidence-escalation/actions/workflows/ci.yml)
 
-Multi-signal confidence scoring (logprob + verbalized + ASR + tool risk) with threshold-based escalation policies and pluggable handlers. Includes native function-tool guards for OpenAI Agents and Pydantic AI, a LangChain response callback, and SDK-independent compatibility helpers for other frameworks. See the installer boundaries below.
+Multi-signal confidence scoring (logprob + verbalized + ASR + tool risk) with threshold-based escalation policies and pluggable handlers. Includes native pre-action gates for OpenAI Agents, Pydantic AI, LangChain 1.x middleware, Google ADK 2.x, Microsoft Agent Framework, and CrewAI, plus a LangChain response callback. The AutoGen helper is deprecated. See the installer boundaries below.
 
 Provides confidence-based controls relevant to human-agent trust risks; execution is blocked only where your application explicitly wires in a pre-action gate.
 
@@ -30,6 +30,10 @@ For example, a support agent proposes an account change. Your application first 
 | Check confidence before invoking an action | `ConfidenceEscalationMiddleware.call_guarded` | Requires evidence available before execution; does not grant resource access |
 | Gate an async action | `AsyncConfidenceEscalationMiddleware.call_guarded` | Await the gate; cancellation cannot undo effects already started |
 | Gate OpenAI Agents SDK function tools | `as_tool_guardrail()` on `OpenAIAgentsEscalationAdapter` | Configure each tool; lifecycle hooks alone do not block execution |
+| Gate a LangChain 1.x tool call | `as_agent_middleware()` | Returns a denial `ToolMessage` and does not call the tool handler. It does not resume a paused graph |
+| Gate a Google ADK 2.x tool | `before_tool_callback` or `as_plugin()` | A returned dict skips the tool. Overriding `_run_async_impl` does not run on the workflow path |
+| Gate a Microsoft Agent Framework tool | `MAFEscalationAdapter.as_middleware()` | Denial raises `MiddlewareTermination` and does not call `call_next` |
+| Gate a CrewAI tool | `before_tool_call` registered on the crew | Return `False` to skip the tool. `step_callback` still runs after the step |
 
 Start with [basic scoring](#basic-scoring) and the [policy example](#threshold-policy--human-in-loop). For execution details, see the [sync middleware](src/confidence_escalation/middleware.py), [async middleware](src/confidence_escalation/async_middleware.py), and [SDK guardrail example](#september-2026-boundary-review-030). The [project guide](https://github.com/ashutoshrana/ashutoshrana/blob/main/PROJECT_GUIDE.md) compares the related libraries.
 
@@ -56,11 +60,7 @@ A score is a weighted heuristic, not a verified probability that an answer is co
 
 Installer examples keep the security-qualified package floor. If that release is not yet available on PyPI, use the reviewed checkout or wheel; do not drop the floor to make pip select an older distribution.
 
-Use a maintained Python 3.11+ runtime for production. Python 3.9/3.10 core compatibility remains available as legacy support; development and optional SDK floors are separate.
-
-The base runtime supports Python 3.9+. Development and tests (`[dev]`) require
-Python 3.10+ with patched `pytest>=9.0.3`. Python 3.9 CI runs an installed-wheel
-core API smoke and compile check without development dependencies.
+Python 3.11 or newer is required. Python 3.10 reached end of life on 1 October 2026 (final release 3.10.22) and Python 3.9 ended on 31 October 2025. Development and tests use patched `pytest>=9.0.3`.
 
 ```bash
 pip install 'confidence-escalation>=0.6.0'
@@ -76,17 +76,25 @@ The 2026-11-02 qualification resolves/audits minimum and current graphs on Pytho
 
 | Extra | Qualified dependency floor | Dependency Python floor |
 |---|---|---|
-| `langchain` | langchain-core 1.3.3 `<2` | 3.10 |
-| `openai-agents` | openai-agents 0.22.3 `<0.25`, opentelemetry-api 1.45.1 | 3.10 |
+| `langchain` | langchain-core 1.3.3 `<2` | 3.10, limited by this package to 3.11 |
+| `langchain-middleware` | langchain 1.2 `<2` (pulls langchain-core `>=1.8`) | 3.11 |
+| `openai-agents` | openai-agents 0.22.3 `<0.27`, opentelemetry-api 1.45.1 | 3.10, limited by this package to 3.11 |
 | `pydantic-ai` | pydantic-ai 2.61.0 `<3`, opentelemetry-api 1.45.1 | 3.11 |
-| `all` | the three retained runtime installers above | 3.11 |
-| `dev` | patched pytest 9.0.3, pytest-asyncio 1.3.0 and listed tools | 3.10 |
+| `google-adk` | google-adk 2.15.1 `<3`, opentelemetry-api 1.45.1 | 3.11 |
+| `maf` | agent-framework-core 1.23.0 `<2` | 3.11 |
+| `crewai` | crewai 1.15.48 `<2`, without the chromadb extra | `>=3.11,<3.14` |
+| `all` | every extra except `crewai` and `dev` | 3.11 |
+| `dev` | patched pytest 9.0.3, pytest-asyncio 1.3.0 and listed tools | 3.11 |
 
 Unavailable SDKs now fail dependency resolution on older Python; Python-version markers no longer silently omit the requested SDK. The version-bounded install commands prevent pip from choosing an earlier project release with weaker contracts.
 
-CrewAI, legacy AutoGen and Google ADK install extras are quarantined and removed from `all`; their pure compatibility helpers and public imports remain. Current CrewAI constrains affected Chroma; legacy AutoGen requires unpatched diskcache; current Google ADK caps OpenTelemetry API below its patched 1.45.1 floor. No incompatible resolver override is applied. A clean native migration needs separate qualification before those installers return. An unknown-extra pip warning is not SDK installation support.
+`AutoGenEscalationAdapter` remains importable and warns on construction. `microsoft/autogen` is archived and receives no security fixes, so there is no AutoGen install extra. Use `confidence-escalation[maf]` and `MAFEscalationAdapter`.
 
-The LangChain shim inherits the SDK's native callback base and propagates callback errors. It observes generated responses, after any generation effects; it is not a pre-action gate. Keep independent authorization and explicit `call_guarded`/native tool-input enforcement before side effects.
+Google ADK 2.15.1 allows `opentelemetry-api>=1.39,<=1.45.2`, which includes the 1.45.1 floor used by the other extras. The `google-adk` extra is supported again. ADK 2.0 runs an agent as a workflow node through `_run_impl` and does not call an overridden `_run_async_impl`. Attach `before_tool_callback` or register `as_plugin()`.
+
+CrewAI 1.15.42 made ChromaDB optional, and 1.15.48 requires `opentelemetry-api>=1.45.2,<2` on Python `>=3.10,<3.14`. The `crewai` extra does not depend on `crewai[chromadb]`. A `pip-audit` of `crewai==1.15.48` on Python 3.12 reported no known vulnerabilities. The pre-action hook is `before_tool_call`; `step_callback` still runs after the step. `crewai` stays out of `all` because crewai 1.15.48 requires `openai<3` and `openai-agents` requires `openai>=3`. Install that extra on its own.
+
+The LangChain callback shim inherits the SDK's native callback base and propagates callback errors. It observes generated responses, after any generation effects. `as_agent_middleware()` is the pre-action gate. LangChain's `HumanInTheLoopMiddleware` and a checkpointer remain the way to pause a graph for review and resume it; this middleware does not do that. Keep independent authorization as well.
 
 ### Basic Scoring
 
@@ -190,14 +198,21 @@ if result.triggered:
 ```python
 from confidence_escalation.adapters.langchain import LangChainEscalationAdapter
 from confidence_escalation.handlers import HumanInLoopHandler
+from confidence_escalation.scorer import ConfidenceScore, ScoringMethod
 
 adapter = LangChainEscalationAdapter(
     threshold=0.65,
     handlers=[HumanInLoopHandler(raise_on_trigger=True)],
 )
 
-# Attach as LangChain callback
+# Observation callback. This runs after generation and does not block a tool.
 chain = LLMChain(llm=llm, callbacks=[adapter.as_callback()])
+
+# Pre-action gate for LangChain 1.x create_agent. The handler is not called when denied.
+middleware = adapter.as_agent_middleware(
+    evidence_provider=lambda request: ConfidenceScore(0.9, ScoringMethod.COMPOSITE),
+)
+agent = create_agent(model, tools=[...], middleware=[middleware])
 
 # Or call directly from a LangGraph node
 def research_node(state):
@@ -227,24 +242,27 @@ agent = Agent(
 
 ### Google ADK Integration
 
+ADK 2.x ignores an override of `_run_async_impl` on the workflow path. Return a dict from the before-tool callback to skip the tool. `evidence_provider(tool, args, tool_context)` must return a `ConfidenceScore`. Tool arguments are not evidence.
+
 ```python
-from google.adk.agents import BaseAgent
+from google.adk.agents import LlmAgent
 from confidence_escalation.adapters.google_adk import ADKEscalationAdapter
+from confidence_escalation.scorer import ConfidenceScore, ScoringMethod
 
-class GovernedAgent(BaseAgent):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._escalation = ADKEscalationAdapter(threshold=0.65)
+def evidence(tool, args, tool_context):
+    return ConfidenceScore(0.9, ScoringMethod.COMPOSITE)
 
-    async def _run_async_impl(self, ctx):
-        async for event in self._llm_agent._run_async_impl(ctx):
-            if event.is_final_response():
-                result = self._escalation.evaluate_event(event, ctx)
-                if result["triggered"]:
-                    yield self._escalation.build_escalation_event(result)
-                    return
-            yield event
+adapter = ADKEscalationAdapter(threshold=0.65, evidence_provider=evidence)
+agent = LlmAgent(
+    name="governed",
+    model="gemini-2.5-flash",
+    tools=[...],
+    before_tool_callback=adapter.before_tool_callback,
+)
+# Or, for every agent under an App: plugins=[adapter.as_plugin()]
 ```
+
+`evaluate_event` still scores a response the caller already holds. It does not run unless called.
 
 ---
 
@@ -268,11 +286,13 @@ result = policy.evaluate(score, context={"session_id": "abc"})
 
 ## OWASP Agentic AI Coverage
 
-| OWASP ASI ID | Risk | Coverage |
-|-------------|------|----------|
-| ASI-09 | Human-Agent Trust Exploitation | Confidence gating before high-stakes actions |
-| ASI-02 | Tool Misuse | Tool restriction handler removes high-risk tools at low confidence |
-| ASI-03 | Identity/Privilege Abuse | ComplianceLoggingHandler creates immutable audit trail |
+Names are the December 2025 OWASP Top 10 for Agentic Applications (2026 edition). See `confidence_escalation.owasp`. These rows describe the gate's relationship to the risk. They are not a claim that the library implements the rest of that list, and they are not the April 2026 titles that assigned human-trust to ASI07 and audit gaps to ASI09.
+
+| ID | Official risk | What this library does |
+|---|---|---|
+| ASI09 | Human-Agent Trust Exploitation | Native gates require a separate per-call score. Request text is not evidence |
+| ASI08 | Cascading Failures | Refusing a tool before it runs stops that call from feeding the next step. Earlier effects are not rolled back |
+| ASI02 | Tool Misuse and Exploitation | A low or missing score can withhold one tool call. It does not authorize the resource or validate arguments |
 
 ---
 
@@ -308,7 +328,7 @@ Add async pre-action gating, await async callable objects, reject deferred execu
 
 Use `await AsyncConfidenceEscalationMiddleware().call_guarded(action, confidence)` for async side effects. The async class lives in `confidence_escalation.async_middleware`. Low or missing confidence blocks before invocation; sync callables run in a worker thread, async callables and returned awaitables are awaited. Cancellation cannot undo effects already started. The synchronous gate rejects async actions and awaitable results; use the async API instead. Confidence checks do not replace identity/resource authorization.
 
-For OpenAI Agents SDK integration, install `pip install ".[dev,openai-agents]"` from this checkout on Python 3.10+. SDK 0.22.3 and 0.24.0 are tested through its actual Runner with a scripted local model and tracing disabled:
+For OpenAI Agents SDK integration, install `pip install ".[dev,openai-agents]"` from this checkout on Python 3.11+. SDK 0.22.3, 0.24.0, and 0.26.2 are tested through its actual Runner with a scripted local model and tracing disabled. In 0.26, an agent-level input-guardrail tripwire also stops function tools that are still queued. That behavior is outside this adapter's tool-input guardrail. Docker storage mounts, custom Realtime tracing, and local images for the Codex tool are also outside it:
 
 ```python
 from agents import function_tool
@@ -357,7 +377,10 @@ Interrupted streams do not
 produce a completed-response decision.
 
 On Python 3.11+, the optional `pydantic-ai` extra supplies the native capability integration,
-tested with Pydantic AI 2.61.0 and its provider-free `TestModel`. Use
+tested with Pydantic AI 2.61.0 and 2.78.0 and its provider-free `TestModel`. Version 2.0 changed
+the default `end_strategy` to `graceful`, so a function tool requested beside a successful output
+tool runs unless a capability skips it. The pre-tool capability still skips that function tool.
+Use
 `Agent(model, capabilities=[adapter.as_hooks()])`. Native SDK skip exceptions
 prevent escalated tools from executing. Since 0.6.0, configure
 `PydanticAIEscalationAdapter(evidence_provider=resolve_evidence)`, where

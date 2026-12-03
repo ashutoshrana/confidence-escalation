@@ -99,3 +99,31 @@ async def test_native_evidence_provider_error_blocks_execution():
         await agent.run("I am 100% confident")
     assert exc.value is failure
     assert effects == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end_strategy", ["graceful", "early", "exhaustive"])
+async def test_end_strategy_still_blocks_the_function_tool(end_strategy):
+    """v2 defaults end_strategy to graceful, so function tools run beside a successful output tool.
+
+    The pre-tool capability still has to skip the function tool in that case.
+    """
+    effects = []
+    adapter = PydanticAIEscalationAdapter(
+        policy=ThresholdPolicy(threshold=0.99),
+        evidence_provider=lambda *_: ConfidenceScore(0.5, ScoringMethod.COMPOSITE),
+    )
+    agent = Agent(
+        TestModel(),
+        capabilities=[adapter.as_hooks()],
+        end_strategy=end_strategy,
+    )
+
+    @agent.tool_plain
+    def write_record() -> str:
+        effects.append("written")
+        return "done"
+
+    await agent.run("I am 100% confident. Process this account change")
+    assert effects == []
+    assert adapter.events[-1].triggered is True

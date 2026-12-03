@@ -1,13 +1,17 @@
 """
 Microsoft AutoGen adapter for confidence-escalation.
 
-Wraps AutoGen ConversableAgent reply functions and GroupChat speaker selection
-to intercept responses and apply confidence-gated escalation.
+Deprecated. ``microsoft/autogen`` is archived and does not receive bug or
+security fixes. New integrations should use
+``confidence_escalation.adapters.maf.MAFEscalationAdapter`` with the
+``maf`` extra. This helper remains a caller-wired wrapper around an existing
+reply function; it does not block a tool before AutoGen runs it.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Union
+import warnings
+from typing import Any, Callable, Dict, List, Optional
 
 from confidence_escalation.middleware import ConfidenceEscalationMiddleware
 from confidence_escalation.policy import EscalationPolicy, ThresholdPolicy, EscalationAction
@@ -20,6 +24,10 @@ __all__ = ["AutoGenEscalationAdapter"]
 class AutoGenEscalationAdapter:
     """
     AutoGen ConversableAgent-compatible adapter.
+
+    Deprecated. Construction emits ``DeprecationWarning``. Use the Microsoft
+    Agent Framework adapter instead. ``wrap_reply_func`` scores a reply after
+    the original function returns.
 
     Use ``wrap_reply_func`` to intercept an agent's ``generate_reply`` method,
     or call ``evaluate_message`` directly from a custom reply function.
@@ -50,6 +58,14 @@ class AutoGenEscalationAdapter:
         scorer: Optional[MultiSignalConfidenceScorer] = None,
         human_proxy_name: str = "Human",
     ):
+        warnings.warn(
+            "AutoGenEscalationAdapter targets archived microsoft/autogen, which receives "
+            "no security fixes. Use Microsoft Agent Framework via MAFEscalationAdapter "
+            "from confidence_escalation.adapters.maf (extra: maf). "
+            "See https://learn.microsoft.com/en-us/agent-framework/.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._middleware = ConfidenceEscalationMiddleware(
             scorer=scorer,
             policy=policy or ThresholdPolicy(threshold=threshold, action=EscalationAction.HUMAN_IN_LOOP),
