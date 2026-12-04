@@ -6,10 +6,11 @@ tool-call risk) and applies configurable threshold policies to trigger
 escalation actions: human-in-loop callback, model upgrade, tool restriction,
 or compliance logging.
 
-Integrates with LangChain, LangGraph, CrewAI, AutoGen, Google ADK,
-Semantic Kernel, and any framework supporting tool-call interception.
+Integrates with LangChain, LangGraph, CrewAI, Microsoft Agent Framework,
+Google ADK, and any framework supporting tool-call interception.
+The AutoGen helper remains importable and is deprecated.
 
-OWASP Agentic AI Top 10 mitigation: ASI-09 (Human-Agent Trust Exploitation).
+OWASP Agentic Top 10 (2026): ASI09 Human-Agent Trust Exploitation.
 """
 
 from confidence_escalation.scorer import (
@@ -35,10 +36,11 @@ from confidence_escalation.middleware import (
     ConfidenceEscalationMiddleware,
     EscalationEvent,
 )
-from confidence_escalation.adapters.langchain import LangChainEscalationAdapter
+from confidence_escalation.adapters.langchain import LangChainEscalationAdapter, LangChainToolGateMiddleware
 from confidence_escalation.adapters.crewai import CrewAIEscalationAdapter
 from confidence_escalation.adapters.autogen import AutoGenEscalationAdapter
-from confidence_escalation.adapters.google_adk import ADKEscalationAdapter
+from confidence_escalation.adapters.google_adk import ADKEscalationAdapter, ADKEscalationPlugin
+from confidence_escalation.adapters.maf import MAFEscalationAdapter
 
 __version__ = "0.6.0"
 __all__ = [
@@ -63,8 +65,11 @@ __all__ = [
     "EscalationEvent",
     # Adapters
     "LangChainEscalationAdapter",
+    "LangChainToolGateMiddleware",
     "CrewAIEscalationAdapter",
     "AutoGenEscalationAdapter",
     "ADKEscalationAdapter",
+    "ADKEscalationPlugin",
+    "MAFEscalationAdapter",
 ]
 from confidence_escalation.async_middleware import AsyncConfidenceEscalationMiddleware  # noqa: F401

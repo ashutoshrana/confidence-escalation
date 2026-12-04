@@ -2,15 +2,26 @@
 EU AI Act Article 14 — End-to-End Compliance Example
 =====================================================
 
-This example demonstrates how confidence-escalation implements EU AI Act
-Article 14 (human oversight) obligations for AI agents invoking tools.
+This example demonstrates how confidence-escalation implements a human-oversight
+control relevant to EU AI Act Article 14. It does not establish that a system
+is high-risk or that using the library satisfies the Act.
+
+Dates below are the status as of 3 December 2026, from the European Commission
+note "AI Omnibus enters into force" (27 July 2026):
+https://digital-strategy.ec.europa.eu/en/news/ai-omnibus-enters-force
+
+- Annex III high-risk obligations, including Article 14 for those systems,
+  apply from 2 December 2027.
+- Annex I high-risk obligations for AI embedded in products apply from
+  2 August 2028.
 
 EU AI Act Art. 14 §1(d): High-risk AI systems must "allow the natural persons
 to whom human oversight is assigned to intervene in the operation of the
 high-risk AI system."
 
-OWASP Agentic AI ASI-09: Confidence-gated dispatch prevents autonomous
-execution when the agent's certainty falls below a configured threshold.
+OWASP Agentic Top 10 (2026): ASI09 is Human-Agent Trust Exploitation. A
+confidence phrase in the request is not evidence. ASI08 is Cascading Failures;
+refusing one tool before it runs stops that call from feeding the next step.
 
 What this example shows:
   1. PydanticAIEscalationAdapter blocking a low-confidence tool call
@@ -40,6 +51,10 @@ from confidence_escalation.adapters.pydantic_ai import (
 from confidence_escalation.adapters.openai_agents import OpenAIAgentsEscalationAdapter
 from confidence_escalation.policy import EscalationAction, ThresholdPolicy
 from confidence_escalation.scorer import ConfidenceScore, ScoringMethod
+
+# Checked against the Commission note cited above. Not a legal determination.
+ANNEX_III_HIGH_RISK_APPLIES_FROM = "2027-12-02"
+ANNEX_I_HIGH_RISK_APPLIES_FROM = "2028-08-02"
 
 
 # ---------------------------------------------------------------------------
@@ -229,8 +244,11 @@ def demo_escalation_callback() -> None:
 # ---------------------------------------------------------------------------
 
 async def demo_openai_agents_hooks() -> None:
-    """EU AI Act Art. 14: OpenAI Agents on_tool_start gate."""
-    section("5. OpenAI Agents Hooks — on_tool_start pre-tool gate")
+    """Lifecycle hooks observe a tool start. They do not block it.
+
+    Blocking requires ``as_tool_guardrail`` on the function tool.
+    """
+    section("5. OpenAI Agents Hooks — on_tool_start is observation only")
 
     captured: list[Any] = []
 
@@ -257,10 +275,10 @@ async def demo_openai_agents_hooks() -> None:
     tool = MagicMock()
     tool.name = "send_financial_aid_email"
 
-    print("\n[on_tool_start] send_financial_aid_email — high risk, threshold=0.90")
+    print("\n[on_tool_start] send_financial_aid_email — observation only, not a gate")
     await hooks.on_tool_start(ctx, tool)
 
-    print(f"\n  Gate result: triggered={bool(captured)}")
+    print(f"\n  Observation escalated={bool(captured)} (hooks do not block the tool)")
     if captured:
         print(f"  Escalation captured: action={captured[0].action.value}")
 

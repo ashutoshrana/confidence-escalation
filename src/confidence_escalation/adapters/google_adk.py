@@ -1,45 +1,62 @@
 """
 Google ADK (Agent Development Kit) adapter for confidence-escalation.
 
-Integrates with ADK's BaseAgent / LlmAgent event loop to intercept
-LlmResponse events and apply confidence-gated escalation before tool
-execution or response delivery.
+ADK 2.0 runs an agent as a workflow node through ``_run_impl``. That path
+does not call an overridden ``_run_async_impl``, so a subclass hook there
+does not see the turn. Gate a tool by assigning ``before_tool_callback``
+or by registering ``as_plugin()`` on the App. A returned dict, including
+an empty dict, is the tool result and the tool function is not called.
+Return None to let the tool run.
+
+``evaluate_event`` still scores a response the caller already has. It does
+not run unless the application calls it.
 """
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable, Dict, List, Optional
 
-from confidence_escalation.middleware import ConfidenceEscalationMiddleware
-from confidence_escalation.policy import EscalationPolicy, ThresholdPolicy, EscalationAction
-from confidence_escalation.handlers import EscalationHandler, HumanInLoopHandler, ComplianceLoggingHandler
-from confidence_escalation.scorer import MultiSignalConfidenceScorer
+from confidence_escalation._time import _utc_timestamp
+from confidence_escalation.middleware import ConfidenceEscalationMiddleware, EscalationEvent
+from confidence_escalation.policy import EscalationAction, EscalationPolicy, PolicyResult, ThresholdPolicy
+from confidence_escalation.handlers import ComplianceLoggingHandler, EscalationHandler, HumanInLoopHandler
+from confidence_escalation.scorer import ConfidenceScore, MultiSignalConfidenceScorer, validate_probability
 
-__all__ = ["ADKEscalationAdapter"]
+try:
+    from google.adk.plugins.base_plugin import BasePlugin
+except ImportError:
+    class BasePlugin:  # Optional SDK. Native registration requires google-adk.
+        def __init__(self, name: str):
+            self.name = name
+
+__all__ = ["ADKEscalationAdapter", "ADKEscalationPlugin"]
+
+_DEFAULT_HIGH_RISK_TOOLS = frozenset({
+    "send_email", "send_message", "delete_record", "delete_file",
+    "transfer_funds", "make_payment", "submit_form",
+    "update_database", "write_file", "execute_code",
+    "call_external_api", "update_credentials",
+})
 
 
 class ADKEscalationAdapter:
     """
-    Google ADK BaseAgent-compatible adapter.
+    Google ADK callback adapter.
 
-    Inject into an ADK agent's ``_run_async_impl`` to intercept LLM responses:
+    Attach the pre-action gate to an ``LlmAgent``:
 
-        class MyGovernedAgent(BaseAgent):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-                self._escalation = ADKEscalationAdapter(threshold=0.65)
+        adapter = ADKEscalationAdapter(threshold=0.65, evidence_provider=evidence)
+        agent = LlmAgent(
+            name="governed",
+            model=model,
+            tools=[...],
+            before_tool_callback=adapter.before_tool_callback,
+        )
 
-            async def _run_async_impl(self, ctx):
-                async for event in self._llm_agent._run_async_impl(ctx):
-                    if event.is_final_response():
-                        result = self._escalation.evaluate_event(event, ctx)
-                        if result["triggered"]:
-                            yield self._escalation.build_escalation_event(result)
-                            return
-                    yield event
-
-    For multi-agent orchestrators, use ``evaluate_sub_agent_output`` to gate
-    sub-agent responses before the orchestrator acts on them.
+    Or register ``adapter.as_plugin()`` for every agent under an App.
+    ``evidence_provider(tool, args, tool_context)`` returns a ``ConfidenceScore``
+    or an awaitable score for that call. Tool arguments are not evidence.
     """
 
     def __init__(
@@ -49,6 +66,8 @@ class ADKEscalationAdapter:
         handlers: Optional[List[EscalationHandler]] = None,
         scorer: Optional[MultiSignalConfidenceScorer] = None,
         escalation_message: str = "I need to transfer you to a human specialist for this request.",
+        evidence_provider: Optional[Callable[..., Any]] = None,
+        high_risk_tools: Optional[frozenset] = None,
     ):
         self._middleware = ConfidenceEscalationMiddleware(
             scorer=scorer,
@@ -56,6 +75,83 @@ class ADKEscalationAdapter:
             handlers=handlers or [HumanInLoopHandler(), ComplianceLoggingHandler()],
         )
         self.escalation_message = escalation_message
+        self.evidence_provider = evidence_provider
+        self.high_risk_tools = _DEFAULT_HIGH_RISK_TOOLS if high_risk_tools is None else high_risk_tools
+
+    def _tool_risk_for(self, tool_name: str) -> float:
+        return 0.8 if tool_name in self.high_risk_tools else 0.2
+
+    def _tool_name(self, tool: Any) -> str:
+        return getattr(tool, "name", None) or str(tool)
+
+    async def before_tool_callback(self, tool: Any, args: Any = None, tool_context: Any = None, **kwargs: Any) -> Optional[Dict[str, Any]]:
+        """ADK before-tool callback. A dict skips the tool; None allows it.
+
+        Agent callbacks are called positionally as ``(tool, args, tool_context)``.
+        Plugins pass ``tool_args`` instead of ``args``.
+        """
+        if args is None and "tool_args" in kwargs:
+            args = kwargs["tool_args"]
+        if tool_context is None:
+            tool_context = kwargs.get("tool_context")
+        tool_name = self._tool_name(tool)
+        provider = self.evidence_provider
+        confidence = provider(tool, args or {}, tool_context) if provider is not None else None
+        if inspect.isawaitable(confidence):
+            confidence = await confidence
+        return self._deny_or_allow(tool_name, confidence, {"event": "before_tool_callback"})
+
+    def as_plugin(self) -> "ADKEscalationPlugin":
+        return ADKEscalationPlugin(self)
+
+    def _deny_or_allow(
+        self,
+        tool_name: str,
+        confidence: Any,
+        context: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        tool_risk = self._tool_risk_for(tool_name)
+        context = dict(context)
+        context.update(tool_name=tool_name, tool_risk=tool_risk)
+        try:
+            validate_probability(tool_risk, "tool_risk")
+            if not isinstance(confidence, ConfidenceScore):
+                raise TypeError("confidence must be a ConfidenceScore")
+            confidence.require_evidence()
+        except (PermissionError, TypeError, ValueError):
+            reason = f"Tool '{tool_name}' blocked: missing or invalid confidence evidence"
+            result = PolicyResult(
+                triggered=True,
+                action=EscalationAction.ABORT,
+                confidence_score=None,
+                threshold_used=getattr(self._middleware.policy, "threshold", None),
+                reason=reason,
+            )
+            self._finish(result, 0.0, context)
+            return {"blocked": True, "reason": reason, "tool_name": tool_name}
+        decision = self._middleware.evaluate(confidence, context)
+        self._finish(decision, confidence.value, context)
+        if decision.triggered:
+            return {
+                "blocked": True,
+                "reason": decision.reason,
+                "tool_name": tool_name,
+                "action": decision.action.value,
+                "confidence": confidence.value,
+            }
+        return None
+
+    def _finish(self, result: PolicyResult, confidence_value: float, context: Dict[str, Any]) -> None:
+        handler_results = self._middleware.dispatch(result, context) if result.triggered else []
+        self._middleware._events.append(EscalationEvent(
+            timestamp=_utc_timestamp(),
+            triggered=result.triggered,
+            action=result.action,
+            confidence_score=confidence_value,
+            reason=result.reason,
+            handler_results=handler_results,
+            context_snapshot=context,
+        ))
 
     def evaluate_event(
         self,
@@ -138,6 +234,17 @@ def _extract_adk_event_text(event: Any) -> str:
         return " ".join(texts)
     except AttributeError:
         return str(event)
+
+
+class ADKEscalationPlugin(BasePlugin):
+    """App-level plugin. ADK runs this before agent callbacks and skips the tool on a dict."""
+
+    def __init__(self, adapter: ADKEscalationAdapter):
+        super().__init__(name="confidence_escalation")
+        self._adapter = adapter
+
+    async def before_tool_callback(self, *, tool: Any, tool_args: Dict[str, Any], tool_context: Any) -> Optional[Dict[str, Any]]:
+        return await self._adapter.before_tool_callback(tool, tool_args, tool_context)
 
 
 def _extract_adk_context(ctx: Any) -> Dict[str, Any]:

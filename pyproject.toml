@@ -5,10 +5,10 @@ build-backend = "hatchling.build"
 [project]
 name = "confidence-escalation"
 version = "0.6.0"
-description = "Framework-agnostic confidence-gated escalation middleware for LLM agents: multi-signal scoring (logprob, verbalized, tool risk), threshold policies, and escalation handlers for LangChain, CrewAI, AutoGen, and Google ADK."
+description = "Framework-agnostic confidence-gated escalation middleware for LLM agents: multi-signal scoring, threshold policies, and pre-action gates for LangChain, OpenAI Agents, Pydantic AI, Google ADK, and Microsoft Agent Framework."
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [
     {name = "Ashutosh Rana", email = "17191144+ashutoshrana@users.noreply.github.com"},
 ]
@@ -24,20 +24,28 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Security",
 ]
 dependencies = []
 
 [project.optional-dependencies]
-openai-agents = ["openai-agents>=0.22.3,<0.25", "opentelemetry-api>=1.45.1"]
+openai-agents = ["openai-agents>=0.22.3,<0.27", "opentelemetry-api>=1.45.1"]
 pydantic-ai = ["pydantic-ai>=2.61.0,<3", "opentelemetry-api>=1.45.1"]
 langchain = ["langchain-core>=1.3.3,<2"]
-all = ["confidence-escalation[langchain,openai-agents,pydantic-ai]"]
+# Full `langchain` requires langchain-core>=1.8 and Python>=3.11. Kept separate so the
+# callback extra can still resolve the qualified langchain-core 1.3.3 floor.
+langchain-middleware = ["langchain>=1.2,<2"]
+google-adk = ["google-adk>=2.15.1,<3", "opentelemetry-api>=1.45.1"]
+maf = ["agent-framework-core>=1.23.0,<2"]
+# ChromaDB stays out of this extra. crewai 1.15.48 requires Python <3.14.
+crewai = ["crewai>=1.15.48,<2; python_version < '3.14'"]
+# crewai is not in `all`: crewai 1.15.48 requires openai<3, and openai-agents requires openai>=3.
+all = ["confidence-escalation[langchain,langchain-middleware,openai-agents,pydantic-ai,google-adk,maf]"]
 dev = [
     "pytest>=9.0.3",
     "pytest-asyncio>=1.3.0",
