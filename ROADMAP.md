@@ -2,8 +2,8 @@
 
 ## Current state
 
-PyPI serves 0.6.0. This file describes the source tree, including unreleased
-work in the changelog. It is not a release announcement.
+Version 0.7.0 was released on 2026-12-04. This file describes the source tree at
+that release. It is not a delivery schedule.
 
 Pre-action gates ship for OpenAI Agents tool guardrails, Pydantic AI
 `before_tool_execute`, LangChain 1.x `wrap_tool_call`, Google ADK

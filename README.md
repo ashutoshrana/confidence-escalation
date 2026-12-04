@@ -63,11 +63,11 @@ Installer examples keep the security-qualified package floor. If that release is
 Python 3.11 or newer is required. Python 3.10 reached end of life on 1 October 2026 (final release 3.10.22) and Python 3.9 ended on 31 October 2025. Development and tests use patched `pytest>=9.0.3`.
 
 ```bash
-pip install 'confidence-escalation>=0.6.0'
+pip install 'confidence-escalation>=0.7.0'
 # With LangChain:
-pip install "confidence-escalation[langchain]>=0.6.0"
+pip install "confidence-escalation[langchain]>=0.7.0"
 # With all retained security-qualified installers:
-pip install "confidence-escalation[all]>=0.6.0"
+pip install "confidence-escalation[all]>=0.7.0"
 ```
 
 ### Installer and SDK boundaries

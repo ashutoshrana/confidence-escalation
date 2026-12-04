@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "confidence-escalation"
-version = "0.6.0"
+version = "0.7.0"
 description = "Framework-agnostic confidence-gated escalation middleware for LLM agents: multi-signal scoring, threshold policies, and pre-action gates for LangChain, OpenAI Agents, Pydantic AI, Google ADK, and Microsoft Agent Framework."
 readme = "README.md"
 license = {text = "MIT"}

@@ -42,7 +42,7 @@ from confidence_escalation.adapters.autogen import AutoGenEscalationAdapter
 from confidence_escalation.adapters.google_adk import ADKEscalationAdapter, ADKEscalationPlugin
 from confidence_escalation.adapters.maf import MAFEscalationAdapter
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = [
     # Scorer
     "ConfidenceScorer",
